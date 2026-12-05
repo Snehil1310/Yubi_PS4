@@ -176,6 +176,7 @@ def normalize_call(
     seen_by_seq: dict[int, CallEvent] = {}
     prev_seq: int | None = None
     prev_ts: datetime | None = None
+    ended = False
 
     for ev in record.events:
         if ev.ts < record.start_time:
@@ -187,6 +188,9 @@ def normalize_call(
                 continue
             return None, record.call_id, "conflicting_or_out_of_order_duplicate_seq"
 
+        if ended:
+            return None, record.call_id, "events_after_call_end"
+
         if prev_seq is not None and ev.seq < prev_seq:
             return None, record.call_id, "out_of_order_seq"
         if prev_ts is not None and ev.ts < prev_ts:
@@ -196,6 +200,8 @@ def normalize_call(
         deduped.append(ev)
         prev_seq = ev.seq
         prev_ts = ev.ts
+        if ev.type == "call_end":
+            ended = True
 
     normalized = CallRecord(
         call_id=record.call_id,

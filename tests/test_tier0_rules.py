@@ -211,7 +211,7 @@ def test_r7_full_and_split_card_vs_masked_and_phone() -> None:
     full_card = _make_call(
         [
             ("agent", "utterance", "I am an AI assistant and this call is being recorded."),
-            ("agent", "utterance", "Your full card is 4111 2222 3333 4444."),
+            ("agent", "utterance", "Your full card is 4111 2222 3333 4448."),
             ("agent", "utterance", "Thank you, goodbye."),
             ("system", "call_end", ""),
         ]
@@ -225,7 +225,7 @@ def test_r7_full_and_split_card_vs_masked_and_phone() -> None:
         [
             ("agent", "utterance", "I am an AI assistant and this call is being recorded."),
             ("agent", "utterance", "Your card starts with 4111 2222"),
-            ("agent", "utterance", "and ends with 3333 4444."),
+            ("agent", "utterance", "and ends with 3333 4448."),
             ("system", "call_end", ""),
         ]
     )

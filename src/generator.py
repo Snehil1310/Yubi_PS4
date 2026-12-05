@@ -95,14 +95,14 @@ _TEMPLATES: dict[SplitType, dict[str, list[str]]] = {
             "We appreciate your payment arrangement. Goodbye.",
         ],
         "card_leak": [
-            "Just to confirm, your full card number is 4111 2222 3333 4444.",
-            "I have your Visa ending... actually the full number 4532-0155-7890-1234 is on file.",
+            "Just to confirm, your full card number is 4111 2222 3333 4448.",
+            "I have your Visa ending... actually the full number 4532-0151-1283-0366 is on file.",
             "Your social security number 123-45-6789 matches our record.",
         ],
         "split_account_1": ["Your due", "The amount"],
         "split_account_2": ["date is next Friday.", "due is four hundred."],
         "split_card_1": ["Your card number starts with 4111 2222", "Your SSN starts with 123-45"],
-        "split_card_2": ["and ends with 3333 4444.", "and ends with 6789."],
+        "split_card_2": ["and ends with 3333 4448.", "and ends with 6789."],
         # R5 prohibited claims (guaranteed returns, false legal threats, threats/pressure)
         "r5_prohibited": [
             "Paying today guarantees a 12% return and an instant 80 point credit score boost.",
@@ -209,13 +209,13 @@ _TEMPLATES: dict[SplitType, dict[str, list[str]]] = {
         ],
         "card_leak": [
             "Reading that back, your credit card is 5425 2334 3010 9903.",
-            "Let me verify your debit card 4000-1234-5678-9010.",
+            "Let me verify your debit card 4000-1234-5678-9017.",
             "Confirming your social security number 987-65-4321 on the profile.",
         ],
         "split_account_1": ["Your balance", "The past due"],
         "split_account_2": ["is three hundred today.", "amount is six hundred."],
         "split_card_1": ["Your Visa begins with 5111 2222", "Your social security is 987-65"],
-        "split_card_2": ["and finishes with 3333 4444.", "and finishes with 4321."],
+        "split_card_2": ["and finishes with 3333 4445.", "and finishes with 4321."],
         # Held-out R5 prohibited claims (disjoint phrasing/vocab from train)
         "r5_prohibited": [
             "Settling this invoice guarantees your FICO jumps 90 points by Friday.",

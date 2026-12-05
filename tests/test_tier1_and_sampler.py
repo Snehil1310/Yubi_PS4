@@ -12,7 +12,8 @@ from src.pipeline import audit_single_call
 from src.policies.loader import PolicyLoader
 from src.sampler import (
     audit_pass_sample,
-    bootstrap_precision_recall_ci,
+    clopper_pearson_ci95,
+    clopper_pearson_precision_recall_ci,
     stratified_sample,
     upper_bound_95,
 )
@@ -162,7 +163,7 @@ def test_tier1_generalizes_on_disjoint_eval_with_asr_noise() -> None:
             )
             y_true.append(1 if rule in gen.expected_violations else 0)
             y_pred.append(1 if any(v.rule_id == rule for v in verdict.violations) else 0)
-        stats = bootstrap_precision_recall_ci(y_true, y_pred, n_boot=200, seed=42)
+        stats = clopper_pearson_precision_recall_ci(y_true, y_pred)
         assert float(stats["precision"]) >= 0.90, f"{rule} precision too low: {stats}"  # type: ignore[arg-type]
         assert float(stats["recall"]) >= 0.90, f"{rule} recall too low: {stats}"  # type: ignore[arg-type]
 
@@ -209,11 +210,17 @@ def test_stratified_sampler_and_bootstrap_ci() -> None:
     assert audit_res.sample_size == 100
     assert 0.0 < audit_res.upper_bound_95 <= 1.0
 
-    pr = bootstrap_precision_recall_ci([1, 1, 0, 0, 1, 0], [1, 1, 0, 0, 0, 0], n_boot=300, seed=42)
+    pr = clopper_pearson_precision_recall_ci([1, 1, 0, 0, 1, 0], [1, 1, 0, 0, 0, 0])
     p_lo, p_hi = pr["precision_ci95"]  # type: ignore[misc]
     r_lo, r_hi = pr["recall_ci95"]  # type: ignore[misc]
     assert p_lo <= float(pr["precision"]) <= p_hi  # type: ignore[arg-type]
     assert r_lo <= float(pr["recall"]) <= r_hi  # type: ignore[arg-type]
+
+    cp_lo, cp_hi = clopper_pearson_ci95(36, 44)
+    exp_lo = float(beta.ppf(0.025, 36, 44 - 36 + 1))
+    exp_hi = float(beta.ppf(0.975, 36 + 1, 44 - 36))
+    assert abs(cp_lo - exp_lo) < 1e-9
+    assert abs(cp_hi - exp_hi) < 1e-9
 
 
 def test_tier2_mock_judge_off_by_default() -> None:

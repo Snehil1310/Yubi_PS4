@@ -95,11 +95,11 @@ def test_policy_hot_reload(tmp_path: Path) -> None:
 
     loader = PolicyLoader(policy_file)
     p1 = loader.get_policy()
-    assert p1.policy_version == "1.0.1"
+    assert p1.policy_version == "1.0.3"
     assert p1.rules.R1.allowed_end_hour == 19
 
     updated = policy_file.read_text(encoding="utf-8").replace(
-        'policy_version: "1.0.1"', 'policy_version: "1.1.0"'
+        'policy_version: "1.0.3"', 'policy_version: "1.1.0"'
     ).replace("allowed_end_hour: 19", "allowed_end_hour: 20")
     policy_file.write_text(updated, encoding="utf-8")
     stat = policy_file.stat()

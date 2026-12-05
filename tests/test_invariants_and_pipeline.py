@@ -98,7 +98,7 @@ def test_policy_snapshotted_once_per_batch(tmp_path: Path) -> None:
         for i, c in enumerate(calls):
             if i == 10:
                 updated = policy_file.read_text(encoding="utf-8").replace(
-                    'policy_version: "1.0.1"', 'policy_version: "2.0.0"'
+                    'policy_version: "1.0.3"', 'policy_version: "2.0.0"'
                 )
                 policy_file.write_text(updated, encoding="utf-8")
                 st = policy_file.stat()
@@ -109,9 +109,9 @@ def test_policy_snapshotted_once_per_batch(tmp_path: Path) -> None:
         metrics = asyncio.run(
             run_pipeline(mutating_stream(), store=store, policy_loader=loader, concurrency=4)
         )
-        assert metrics.policy_version == "1.0.1"
+        assert metrics.policy_version == "1.0.3"
         versions = {v.policy_version for v in store.get_all_verdicts()}
-        assert versions == {"1.0.1"}
+        assert versions == {"1.0.3"}
 
     # Next batch picks up the hot-reloaded policy snapshot
     with VerdictStore(tmp_path / "snap2.db") as store2:

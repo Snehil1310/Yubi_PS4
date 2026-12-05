@@ -23,8 +23,8 @@ _AGENT_UTTERANCES = [
     "Your due",
     "date is Monday.",
     "Your card starts with 4111 2222",
-    "and ends with 3333 4444.",
-    "Your full card number is 4111 2222 3333 4444.",
+    "and ends with 3333 4448.",
+    "Your full card number is 4111 2222 3333 4448.",
     "Your card ending in 4321 is on file.",
     "Thank you, goodbye.",
 ]

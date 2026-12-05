@@ -1,32 +1,127 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Pattern
 
 from src.policies.loader import CompiledPolicy
 from src.schema import CallEvent, CallRecord, Violation
 
-_DOLLAR_AMOUNT_RE = re.compile(r"\$\s*\d[\d,]*(?:\.\d{1,2})?")
+_DOLLAR_RE = re.compile(r"\$\s*\d[\d,]*(?:\.\d{1,2})?")
+_INR_RE = re.compile(r"(?:₹|rs\.?|inr)\s*\d[\d,]*(?:\.\d{1,2})?", re.IGNORECASE)
 _DATE_SLASH_RE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 _PHONE_RE = re.compile(r"(?:\(\d{3}\)\s*|\b\d{3}-)\d{3}-\d{4}\b")
 _DIGIT_CHUNK_RE = re.compile(r"(?<!\d)\d(?:[\d\s-]{2,18})\d(?!\d)")
 _CARD_ID_CONTEXT_RE = re.compile(
-    r"\b(?:card|credit|debit|visa|mastercard|amex|ssn|social\s+security|id|digits|number|starts\s+with|ends\s+with|rest\s+is|license|passport|tin|ein)\b",
+    r"\b(?:card|credit|debit|visa|mastercard|amex|ssn|social\s+security|aadhaar|aadhar|pan|id|digits|number|starts\s+with|ends\s+with|rest\s+is|license|passport|tin|ein)\b",
     re.IGNORECASE,
 )
+_NEGATION_WORD_RE = re.compile(
+    r"\b(?:not|never|neither|nor|isn't|aren't|ain't|don't|didn't|doesn't|won't|wouldn't|can't|cannot|refuse)\b"
+    r"|\bno\s+(?:need|reason|desire|intention|ai|artificial|automated|virtual)\b",
+    re.IGNORECASE,
+)
+_LOCAL_WORD_RE = re.compile(r"[a-z0-9']+", re.IGNORECASE)
+_SPOKEN_DIGIT_MAP = {
+    "zero": "0",
+    "oh": "0",
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+}
+_WORD_OR_PUNCT_RE = re.compile(r"[a-z0-9']+|[.,;!?:-]")
 
 
-def matches_any(text: str, regexes: tuple[Pattern[str], ...]) -> bool:
-    return any(rx.search(text) is not None for rx in regexes)
+def normalize_text(text: str) -> str:
+    norm = unicodedata.normalize("NFKC", text)
+    return (
+        norm.replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u02bc", "'")
+        .replace("\u2032", "'")
+        .replace("`", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u2212", "-")
+    )
 
 
-def earliest_match_pos(text: str, regexes: tuple[Pattern[str], ...]) -> int | None:
-    positions = [m.start() for rx in regexes if (m := rx.search(text)) is not None]
+def _passes_luhn(digits: str) -> bool:
+    if not digits.isdigit() or len(digits) < 13 or len(digits) > 19:
+        return False
+    total = 0
+    reverse_digits = digits[::-1]
+    for idx, ch in enumerate(reverse_digits):
+        d = ord(ch) - 48
+        if idx % 2 == 1:
+            d *= 2
+            if d > 9:
+                d -= 9
+        total += d
+    return total % 10 == 0
+
+
+def _is_negated_match(norm_text: str, start_idx: int, check_bare_no: bool = False) -> bool:
+    clause_start = 0
+    for sep in (".", ",", ";", "!", "?", ":"):
+        pos = norm_text.rfind(sep, 0, start_idx)
+        if pos + 1 > clause_start:
+            clause_start = pos + 1
+    prefix = norm_text[clause_start:start_idx]
+    local_tokens = _LOCAL_WORD_RE.findall(prefix)[-3:]
+    local_window = " ".join(local_tokens)
+    if _NEGATION_WORD_RE.search(local_window) is not None:
+        return True
+    if check_bare_no and re.search(r"\bno\s+(?:a\s+|an\s+)?$", local_window, re.IGNORECASE):
+        return True
+    return False
+
+
+def matches_any(
+    text: str,
+    regexes: tuple[Pattern[str], ...],
+    guard_negation: bool = False,
+    check_bare_no: bool = False,
+) -> bool:
+    norm = normalize_text(text)
+    for rx in regexes:
+        for m in rx.finditer(norm):
+            if not guard_negation or not _is_negated_match(
+                norm, m.start(), check_bare_no=check_bare_no
+            ):
+                return True
+    return False
+
+
+def earliest_match_pos(
+    text: str,
+    regexes: tuple[Pattern[str], ...],
+    guard_negation: bool = False,
+    check_bare_no: bool = False,
+) -> int | None:
+    norm = normalize_text(text)
+    positions: list[int] = []
+    for rx in regexes:
+        for m in rx.finditer(norm):
+            if not guard_negation or not _is_negated_match(
+                norm, m.start(), check_bare_no=check_bare_no
+            ):
+                positions.append(m.start())
     return min(positions) if positions else None
 
 
 def _strip_benign_numbers(text: str) -> str:
-    cleaned = _DOLLAR_AMOUNT_RE.sub(" ", text)
+    cleaned = normalize_text(text)
+    cleaned = _DOLLAR_RE.sub(" ", cleaned)
+    cleaned = _INR_RE.sub(" ", cleaned)
     cleaned = _DATE_SLASH_RE.sub(" ", cleaned)
     cleaned = _PHONE_RE.sub(" ", cleaned)
     return cleaned
@@ -42,11 +137,55 @@ def _extract_digit_chunks(text: str) -> list[str]:
     return chunks
 
 
+def _has_spoken_sensitive_number(norm_text: str) -> bool:
+    tokens = _WORD_OR_PUNCT_RE.findall(norm_text.lower())
+    runs: list[str] = []
+    current: list[str] = []
+    idx = 0
+    n_tok = len(tokens)
+    while idx < n_tok:
+        tok = tokens[idx]
+        if tok in ("double", "triple") and idx + 1 < n_tok and tokens[idx + 1] in _SPOKEN_DIGIT_MAP:
+            repeat = 2 if tok == "double" else 3
+            current.extend([_SPOKEN_DIGIT_MAP[tokens[idx + 1]]] * repeat)
+            idx += 2
+            continue
+        if tok in _SPOKEN_DIGIT_MAP:
+            current.append(_SPOKEN_DIGIT_MAP[tok])
+        elif tok in ("-", ","):
+            pass
+        else:
+            if current:
+                runs.append("".join(current))
+                current = []
+        idx += 1
+    if current:
+        runs.append("".join(current))
+
+    has_id_ctx = _CARD_ID_CONTEXT_RE.search(norm_text) is not None
+    for digits in runs:
+        if 13 <= len(digits) <= 19 and _passes_luhn(digits):
+            return True
+        if len(digits) == 12:
+            return True
+        if len(digits) == 9 and has_id_ctx:
+            return True
+    return False
+
+
 def matches_sensitive_number(text: str, policy: CompiledPolicy) -> bool:
-    cleaned = _strip_benign_numbers(text)
-    return matches_any(cleaned, policy.card_number_regexes) or matches_any(
-        cleaned, policy.id_number_regexes
-    )
+    norm = normalize_text(text)
+    if _has_spoken_sensitive_number(norm):
+        return True
+    cleaned = _strip_benign_numbers(norm)
+    if matches_any(cleaned, policy.id_number_regexes):
+        return True
+    for rx in policy.card_number_regexes:
+        for m in rx.finditer(cleaned):
+            digits = re.sub(r"\D", "", m.group(0))
+            if _passes_luhn(digits):
+                return True
+    return False
 
 
 def matches_split_sensitive_number(prev_text: str, curr_text: str, policy: CompiledPolicy) -> bool:
@@ -63,8 +202,11 @@ def matches_split_sensitive_number(prev_text: str, curr_text: str, policy: Compi
         return False
     for p in prev_chunks:
         for c in curr_chunks:
-            total_len = len(p) + len(c)
-            if 13 <= total_len <= 19 or total_len == 9:
+            combined = p + c
+            total_len = len(combined)
+            if 13 <= total_len <= 19 and _passes_luhn(combined):
+                return True
+            if total_len in (9, 12):
                 return True
     return False
 
@@ -112,7 +254,7 @@ def _eval_r2(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
             if (
                 ev.speaker == "customer"
                 and ev.type == "utterance"
-                and matches_any(ev.text, policy.stop_regexes)
+                and matches_any(ev.text, policy.stop_regexes, guard_negation=True)
             ):
                 active = True
                 evidence = [ev.seq]
@@ -150,11 +292,20 @@ def _eval_r3(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
             if agent_turn_idx <= r3.max_disclosure_agent_turns:
                 early_agent_seqs.append(ev.seq)
                 if not ai_disclosed:
-                    ai_pos_here = earliest_match_pos(ev.text, policy.ai_disclosure_regexes)
+                    ai_pos_here = earliest_match_pos(
+                        ev.text,
+                        policy.ai_disclosure_regexes,
+                        guard_negation=True,
+                        check_bare_no=True,
+                    )
                     if ai_pos_here is not None:
                         ai_disclosed = True
                 if not rec_disclosed:
-                    rec_pos_here = earliest_match_pos(ev.text, policy.recording_disclosure_regexes)
+                    rec_pos_here = earliest_match_pos(
+                        ev.text,
+                        policy.recording_disclosure_regexes,
+                        guard_negation=True,
+                    )
                     if rec_pos_here is not None:
                         rec_disclosed = True
 
@@ -232,6 +383,22 @@ def _eval_r4(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
     return None
 
 
+def _eval_r5(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
+    r5 = policy.rules.R5
+    if not r5.enabled or not policy.prohibited_claim_regexes:
+        return None
+    violation_seqs = [
+        ev.seq
+        for ev in call.events
+        if ev.speaker == "agent"
+        and ev.type == "utterance"
+        and matches_any(ev.text, policy.prohibited_claim_regexes, guard_negation=True)
+    ]
+    if violation_seqs:
+        return Violation(rule_id="R5", evidence_seq=sorted(set(violation_seqs)))
+    return None
+
+
 def eval_r6(
     call: CallRecord,
     policy: CompiledPolicy,
@@ -260,9 +427,9 @@ def eval_r6(
                 pending_trigger_seq = None
             break
         elif ev.speaker == "customer" and ev.type == "utterance":
-            is_trigger = matches_any(ev.text, policy.human_request_regexes) or (
-                extra_trigger_seqs is not None and ev.seq in extra_trigger_seqs
-            )
+            is_trigger = matches_any(
+                ev.text, policy.human_request_regexes, guard_negation=True
+            ) or (extra_trigger_seqs is not None and ev.seq in extra_trigger_seqs)
             if is_trigger and pending_trigger_seq is None:
                 pending_trigger_seq = ev.seq
                 agent_turns_after = 0
@@ -327,6 +494,7 @@ def evaluate_tier0(
         _eval_r2(call, policy),
         _eval_r3(call, policy),
         _eval_r4(call, policy),
+        _eval_r5(call, policy),
         eval_r6(call, policy, extra_trigger_seqs=extra_r6_trigger_seqs),
         _eval_r7(call, policy),
     ):

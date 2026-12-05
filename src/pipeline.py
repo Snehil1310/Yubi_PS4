@@ -61,10 +61,14 @@ def audit_single_call(
 
     t2_violations = tier2_judge.judge_call(call, policy) if tier2_judge is not None else []
 
-    merged = sorted(
-        t0_violations + t1_violations + t2_violations,
-        key=lambda v: (v.rule_id, v.evidence_seq),
-    )
+    by_rule: dict[str, set[int]] = {}
+    for viol in t0_violations + t1_violations + t2_violations:
+        by_rule.setdefault(viol.rule_id, set()).update(viol.evidence_seq)
+
+    merged = [
+        Violation(rule_id=rid, evidence_seq=sorted(seqs))
+        for rid, seqs in sorted(by_rule.items())
+    ]
     verdict_status = "VIOLATION" if merged else "PASS"
     verdict = VerdictRecord(
         call_id=call.call_id,

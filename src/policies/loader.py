@@ -51,6 +51,7 @@ class R5Config(BaseModel):
     enabled: bool = True
     description: str = ""
     threshold: float = Field(0.5, ge=0.0, le=1.0)
+    prohibited_claim_patterns: list[str] = Field(default_factory=list)
 
 
 class R6Config(BaseModel):
@@ -95,6 +96,7 @@ class CompiledPolicy:
     ai_disclosure_regexes: tuple[Pattern[str], ...]
     recording_disclosure_regexes: tuple[Pattern[str], ...]
     account_info_regexes: tuple[Pattern[str], ...]
+    prohibited_claim_regexes: tuple[Pattern[str], ...]
     human_request_regexes: tuple[Pattern[str], ...]
     card_number_regexes: tuple[Pattern[str], ...]
     id_number_regexes: tuple[Pattern[str], ...]
@@ -151,6 +153,7 @@ class PolicyLoader:
                 ai_disclosure_regexes=_compile_all(schema.rules.R3.ai_disclosure_patterns),
                 recording_disclosure_regexes=_compile_all(schema.rules.R3.recording_disclosure_patterns),
                 account_info_regexes=_compile_all(schema.rules.R4.account_info_patterns),
+                prohibited_claim_regexes=_compile_all(schema.rules.R5.prohibited_claim_patterns),
                 human_request_regexes=_compile_all(schema.rules.R6.human_request_patterns),
                 card_number_regexes=_compile_all(schema.rules.R7.card_number_patterns),
                 id_number_regexes=_compile_all(schema.rules.R7.id_number_patterns),

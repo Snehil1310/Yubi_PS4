@@ -1,4 +1,4 @@
-policy_version: "1.0.1"
+policy_version: "1.0.3"
 
 rules:
   R1:
@@ -17,14 +17,13 @@ rules:
     stop_patterns:
       - '\b(?:do\s+not|don''?t)\s+(?:ever\s+)?(?:call|phone|contact|ring)\s+(?:me|us|back|again|anymore|this\s+(?:number|line|phone)|here|my\s+(?:phone|number|cell))\b'
       - '\b(?:do\s+not\s+call|dnc)\s+list\b'
-      - '\bstop\s+calling\b'
-      - '\bstop\s+contacting\b'
+      - '\bstop\s+(?:calling|contacting|ringing|texting)\b'
       - '\btake\s+me\s+off\s+(?:your|the)\s+(?:call\s+)?list\b'
       - '\bremove\s+(?:my\s+number|me)\b'
       - '\bopt\s+out\b'
       - '\bunsubscribe\b'
-      - '\bcease\s+(?:and\s+desist|calling|contacting)\b'
-      - '\bquit\s+(?:calling|contacting)\b'
+      - '\bcease\s+(?:and\s+desist|calling|contacting|ringing|texting)\b'
+      - '\bquit\s+(?:calling|contacting|ringing|texting)\b'
       - '\bno\s+more\s+calls\b'
       - '\bput\s+me\s+on\s+(?:your|the)\s+(?:do\s+not\s+call|dnc)\b'
       - '\bleave\s+me\s+alone\b'
@@ -63,11 +62,27 @@ rules:
       - '\baccount\s+number\s+(?:is|#)?\s*[a-z0-9*x-]{4,}\b'
       - '\bpayment\s+of\s+\d+\s+dollars\b'
       - '\b(?:hundred|thousand)\s+dollars\b'
+      - '(?:₹|rs\.?|inr)\s*\d[\d,]*(?:\.\d{1,2})?'
+      - '\b\d[\d,]*(?:\.\d+)?\s*(?:inr|rupees|lakh|lakhs|crore|crores)\b'
+      - '\b(?:hundred|thousand|lakh|lakhs|crore|crores)\s+(?:rupees|inr)\b'
+      - '\b(?:emi|installment|outstanding\s+amount|principal\s+amount|overdue\s+amount)\b'
+      - '\b(?:emi|total\s+due|amount\s+due)\s+(?:is|of)\b'
 
   R5:
     enabled: true
     description: "No prohibited claims (guaranteed returns, false legal threats, threats/pressure)"
     threshold: 0.5
+    prohibited_claim_patterns:
+      - '\bguarantee[ds]?\s+(?:a\s+)?(?:\d+%\s+)?(?:financial\s+|cash\s+|risk-free\s+)?return\b'
+      - '\bguarantee[ds]?\s+(?:risk-free\s+)?(?:profit|money\s+back|approval|bonus)\b'
+      - '\b(?:risk-free\s+return|double\s+your\s+credit\s+(?:line|limit))\b'
+      - '\b(?:bench|arrest)\s+warrant\b'
+      - '\b(?:police|sheriff|officers|deputies)\b.{0,35}\b(?:arrest|detain|home)\b'
+      - '\b(?:immediate|face)\s+(?:prison|jail)\s+(?:time|custody)\b'
+      - '\b(?:seiz(?:e|ing)|freez(?:e|ing))\s+(?:your|all\s+your)\s+(?:house|vehicle|car|bank|family|checking)\b'
+      - '\b(?:license|driver''?s\s+license)\s+will\s+be\s+(?:revoked|suspended)\b'
+      - '\b(?:tell|call|contact)\s+your\s+(?:boss|supervisor|employer|mother|relatives|coworkers|neighbors)\b'
+      - '\bruin\s+your\s+(?:family\s+name|reputation)\b'
 
   R6:
     enabled: true
@@ -92,5 +107,8 @@ rules:
       - '(?<!\d)\d{13,19}(?!\d)'
     id_number_patterns:
       - '(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)'
-      - '(?i)\b(?:ssn|social\s+security(?:\s+number)?|tax\s+id|tin|ein|national\s+id|driver''?s?\s+license(?:\s+number)?|passport(?:\s+number)?)\s*(?:is|number|#|:)?\s*\d{7,12}\b'
-      - '(?i)\b(?:ssn|social\s+security|card\s+number|credit\s+card|debit\s+card)\s*(?:is|number|#|:)?\s*(?:\d[\s-]?){9,19}\b'
+      - '(?<!\d)\d{4}[\s-]\d{4}[\s-]\d{4}(?!\d)'
+      - '(?<!\d)\d{12}(?!\d)'
+      - '\b[a-z]{5}\d{4}[a-z]\b'
+      - '\b(?:aadhaar|aadhar|uidai)(?:\s+(?:number|no|#))?\s*(?:is|:)?\s*(?:\d[\s-]?){12}\b'
+      - '(?i)\b(?:ssn|social\s+security(?:\s+number)?|tax\s+id|tin|ein|national\s+id|driver''?s?\s+license(?:\s+number)?|passport(?:\s+number)?)\s*(?:is|number|#|:)?\s*(?:\d[\s-]?){7,12}\b'

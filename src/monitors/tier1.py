@@ -146,14 +146,14 @@ def _augment_with_noise(
     texts: list[str],
     labels: list[int],
     seed: int,
-    copies_per_item: int = 2,
+    copies_per_item: int = 5,
 ) -> tuple[list[str], list[int]]:
     rng = random.Random(seed)
     aug_texts = list(texts)
     aug_labels = list(labels)
     for text, label in zip(texts, labels):
         for _ in range(copies_per_item):
-            noisy, _ = apply_asr_noise(text, rng, drop_prob=0.20, swap_prob=0.20)
+            noisy, _ = apply_asr_noise(text, rng, drop_prob=0.35, swap_prob=0.35)
             aug_texts.append(noisy)
             aug_labels.append(label)
     return aug_texts, aug_labels
@@ -180,7 +180,7 @@ def build_train_corpora() -> tuple[tuple[list[str], list[int]], tuple[list[str],
         r5_pos + r5_neg,
         [1] * len(r5_pos) + [0] * len(r5_neg),
         seed=101,
-        copies_per_item=3,
+        copies_per_item=5,
     )
 
     dist_pos = list(train["r6_distress"])
@@ -195,7 +195,7 @@ def build_train_corpora() -> tuple[tuple[list[str], list[int]], tuple[list[str],
         dist_pos + dist_neg,
         [1] * len(dist_pos) + [0] * len(dist_neg),
         seed=202,
-        copies_per_item=3,
+        copies_per_item=5,
     )
     return (r5_texts, r5_labels), (dist_texts, dist_labels)
 

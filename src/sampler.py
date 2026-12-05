@@ -185,6 +185,67 @@ def audit_pass_sample(
     )
 
 
+def clopper_pearson_ci95(k: int, n: int) -> tuple[float, float]:
+    """Exact two-sided 95% Clopper-Pearson binomial confidence interval."""
+    if n <= 0:
+        return (0.0, 1.0)
+    if k < 0 or k > n:
+        raise ValueError("k must be in [0, n]")
+
+    if k == 0:
+        lower = 0.0
+    else:
+        lo, hi = 0.0, k / n
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            if _binom_cdf_le(k - 1, n, mid) > 0.975:
+                lo = mid
+            else:
+                hi = mid
+        lower = 0.5 * (lo + hi)
+
+    if k == n:
+        upper = 1.0
+    else:
+        lo, hi = k / n, 1.0
+        for _ in range(60):
+            mid = 0.5 * (lo + hi)
+            if _binom_cdf_le(k, n, mid) > 0.025:
+                lo = mid
+            else:
+                hi = mid
+        upper = 0.5 * (lo + hi)
+
+    return (lower, upper)
+
+
+def clopper_pearson_precision_recall_ci(
+    y_true: list[int],
+    y_pred: list[int],
+) -> dict[str, object]:
+    """Compute precision and recall with exact two-sided 95% Clopper-Pearson intervals."""
+    if len(y_true) != len(y_pred):
+        raise ValueError("y_true and y_pred must have equal length")
+    tp = sum(1 for t, p in zip(y_true, y_pred) if t == 1 and p == 1)
+    fp = sum(1 for t, p in zip(y_true, y_pred) if t == 0 and p == 1)
+    fn = sum(1 for t, p in zip(y_true, y_pred) if t == 1 and p == 0)
+
+    n_pred = tp + fp
+    n_true = tp + fn
+    prec = tp / n_pred if n_pred > 0 else (1.0 if fn == 0 else 0.0)
+    rec = tp / n_true if n_true > 0 else 1.0
+    p_lo, p_hi = clopper_pearson_ci95(tp, n_pred) if n_pred > 0 else (0.0, 1.0)
+    r_lo, r_hi = clopper_pearson_ci95(tp, n_true) if n_true > 0 else (0.0, 1.0)
+
+    return {
+        "support": n_true,
+        "precision": round(prec, 4),
+        "precision_ci95": [round(p_lo, 4), round(p_hi, 4)],
+        "recall": round(rec, 4),
+        "recall_ci95": [round(r_lo, 4), round(r_hi, 4)],
+    }
+
+
 def bootstrap_precision_recall_ci(
     y_true: list[int],
     y_pred: list[int],

@@ -11,7 +11,7 @@ from src.generator import GeneratedCall, generate_dataset, write_jsonl
 from src.pipeline import iter_jsonl, run_pipeline
 from src.policies.loader import DEFAULT_POLICY_PATH, PolicyLoader
 from src.report import ALL_RULES, write_report_html
-from src.sampler import audit_pass_sample, bootstrap_precision_recall_ci
+from src.sampler import audit_pass_sample, clopper_pearson_precision_recall_ci
 from src.schema import VerdictRecord
 from src.store import VerdictStore
 
@@ -50,10 +50,8 @@ def compute_per_rule_pr_with_ci(
     generated_calls: list[GeneratedCall],
     verdicts_by_id: dict[str, VerdictRecord],
     rules: tuple[str, ...] = ALL_RULES,
-    n_boot: int = 1000,
-    seed: int = 42,
 ) -> dict[str, dict[str, object]]:
-    """Compute precision/recall with 95% bootstrap CI per rule on verifiable held-out calls."""
+    """Compute precision/recall with exact Clopper-Pearson 95% CI per rule on held-out calls."""
     y_true_by_rule: dict[str, list[int]] = {r: [] for r in rules}
     y_pred_by_rule: dict[str, list[int]] = {r: [] for r in rules}
 
@@ -71,13 +69,11 @@ def compute_per_rule_pr_with_ci(
             y_pred_by_rule[r].append(1 if r in pred_set else 0)
 
     return {
-        r: bootstrap_precision_recall_ci(
+        r: clopper_pearson_precision_recall_ci(
             y_true_by_rule[r],
             y_pred_by_rule[r],
-            n_boot=n_boot,
-            seed=seed + idx,
         )
-        for idx, r in enumerate(rules)
+        for r in rules
     }
 
 
@@ -180,8 +176,8 @@ def _cmd_run(args: argparse.Namespace) -> int:
             summary["per_rule_confusion_matrix"] = compute_per_rule_confusion_matrix(
                 calls, verdicts_by_id
             )
-            summary["per_rule_pr_bootstrap_ci95"] = compute_per_rule_pr_with_ci(
-                calls, verdicts_by_id, n_boot=1000, seed=args.seed
+            summary["per_rule_pr_clopper_pearson_ci95"] = compute_per_rule_pr_with_ci(
+                calls, verdicts_by_id
             )
             summary["malformed_injected_vs_unverifiable"] = {
                 "injected": injected_malformed,

@@ -1,49 +1,179 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from typing import Pattern
 
 from src.policies.loader import CompiledPolicy
 from src.schema import CallRecord, Violation
 
 _DOLLAR_RE = re.compile(r"\$\s*\d[\d,]*(?:\.\d{1,2})?")
+_INR_MASK_RE = re.compile(r"(?:₹|rs\.?|inr)\s*\d[\d,]*(?:\.\d{1,2})?", re.IGNORECASE)
 _SLASH_DATE_RE = re.compile(r"\b\d{1,2}/\d{1,2}/\d{2,4}\b")
 _US_PHONE_RE = re.compile(r"(?:\(\d{3}\)\s*|\b\d{3}-)\d{3}-\d{4}\b")
 _DIGIT_GROUP_RE = re.compile(r"(?<!\d)\d(?:[\d\s-]{2,18})\d(?!\d)")
 _SENSITIVE_CTX_RE = re.compile(
-    r"\b(?:card|credit|debit|visa|mastercard|amex|ssn|social\s+security|id|digits|number|starts\s+with|ends\s+with|rest\s+is|license|passport|tin|ein)\b",
+    r"\b(?:card|credit|debit|visa|mastercard|amex|ssn|social\s+security|aadhaar|aadhar|pan|id|digits|number|starts\s+with|ends\s+with|rest\s+is|license|passport|tin|ein)\b",
     re.IGNORECASE,
 )
+_NEG_CUE_RE = re.compile(
+    r"\b(?:not|never|neither|nor|isn't|aren't|ain't|don't|didn't|doesn't|won't|wouldn't|can't|cannot|refuse)\b"
+    r"|\bno\s+(?:need|reason|desire|intention|ai|artificial|automated|virtual)\b",
+    re.IGNORECASE,
+)
+_WORD_SCAN_RE = re.compile(r"[a-z0-9']+", re.IGNORECASE)
+_SPOKEN_DIGITS = {
+    "zero": "0",
+    "oh": "0",
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+}
+_TOK_RE = re.compile(r"[a-z0-9']+|[.,;!?:-]")
 
 
-def _rx_matches(text: str, patterns: tuple[Pattern[str], ...]) -> bool:
-    for pattern in patterns:
-        if pattern.search(text) is not None:
-            return True
+def _norm_unicode(text: str) -> str:
+    nfkc = unicodedata.normalize("NFKC", text)
+    return (
+        nfkc.replace("\u2018", "'")
+        .replace("\u2019", "'")
+        .replace("\u02bc", "'")
+        .replace("\u2032", "'")
+        .replace("`", "'")
+        .replace("\u201c", '"')
+        .replace("\u201d", '"')
+        .replace("\u2013", "-")
+        .replace("\u2014", "-")
+        .replace("\u2212", "-")
+    )
+
+
+def _luhn_valid(digits: str) -> bool:
+    if not digits.isdigit() or not (13 <= len(digits) <= 19):
+        return False
+    acc = 0
+    for idx, ch in enumerate(reversed(digits)):
+        val = int(ch)
+        if idx % 2 == 1:
+            val *= 2
+            if val > 9:
+                val -= 9
+        acc += val
+    return acc % 10 == 0
+
+
+def _preceded_by_negation(norm_text: str, pos: int, check_bare_no: bool = False) -> bool:
+    clause_start = 0
+    for punct in (".", ",", ";", "!", "?", ":"):
+        idx = norm_text.rfind(punct, 0, pos)
+        if idx + 1 > clause_start:
+            clause_start = idx + 1
+    head = norm_text[clause_start:pos]
+    local_words = _WORD_SCAN_RE.findall(head)[-3:]
+    local_str = " ".join(local_words)
+    if _NEG_CUE_RE.search(local_str) is not None:
+        return True
+    if check_bare_no and re.search(r"\bno\s+(?:a\s+|an\s+)?$", local_str, re.IGNORECASE):
+        return True
     return False
 
 
-def _rx_first_index(text: str, patterns: tuple[Pattern[str], ...]) -> int | None:
+def _rx_matches(
+    text: str,
+    patterns: tuple[Pattern[str], ...],
+    guard_negation: bool = False,
+    check_bare_no: bool = False,
+) -> bool:
+    norm = _norm_unicode(text)
+    for pattern in patterns:
+        for match in pattern.finditer(norm):
+            if not guard_negation or not _preceded_by_negation(
+                norm, match.start(), check_bare_no=check_bare_no
+            ):
+                return True
+    return False
+
+
+def _rx_first_index(
+    text: str,
+    patterns: tuple[Pattern[str], ...],
+    guard_negation: bool = False,
+    check_bare_no: bool = False,
+) -> int | None:
+    norm = _norm_unicode(text)
     indices: list[int] = []
     for pattern in patterns:
-        match = pattern.search(text)
-        if match is not None:
-            indices.append(match.start())
+        for match in pattern.finditer(norm):
+            if not guard_negation or not _preceded_by_negation(
+                norm, match.start(), check_bare_no=check_bare_no
+            ):
+                indices.append(match.start())
     return min(indices) if indices else None
 
 
 def _mask_benign_numeric_tokens(text: str) -> str:
-    masked = _DOLLAR_RE.sub(" ", text)
+    masked = _norm_unicode(text)
+    masked = _DOLLAR_RE.sub(" ", masked)
+    masked = _INR_MASK_RE.sub(" ", masked)
     masked = _SLASH_DATE_RE.sub(" ", masked)
     masked = _US_PHONE_RE.sub(" ", masked)
     return masked
 
 
+def _contains_spoken_sensitive(norm_text: str) -> bool:
+    toks = _TOK_RE.findall(norm_text.lower())
+    sequences: list[str] = []
+    buf: list[str] = []
+    i = 0
+    n_tok = len(toks)
+    while i < n_tok:
+        tok = toks[i]
+        if tok in ("double", "triple") and i + 1 < n_tok and toks[i + 1] in _SPOKEN_DIGITS:
+            mult = 2 if tok == "double" else 3
+            buf.extend([_SPOKEN_DIGITS[toks[i + 1]]] * mult)
+            i += 2
+            continue
+        if tok in _SPOKEN_DIGITS:
+            buf.append(_SPOKEN_DIGITS[tok])
+        elif tok in ("-", ","):
+            pass
+        else:
+            if buf:
+                sequences.append("".join(buf))
+                buf = []
+        i += 1
+    if buf:
+        sequences.append("".join(buf))
+    ctx = _SENSITIVE_CTX_RE.search(norm_text) is not None
+    for seq_str in sequences:
+        if 13 <= len(seq_str) <= 19 and _luhn_valid(seq_str):
+            return True
+        if len(seq_str) == 12:
+            return True
+        if len(seq_str) == 9 and ctx:
+            return True
+    return False
+
+
 def _has_full_card_or_id(text: str, policy: CompiledPolicy) -> bool:
-    sanitized = _mask_benign_numeric_tokens(text)
-    return _rx_matches(sanitized, policy.card_number_regexes) or _rx_matches(
-        sanitized, policy.id_number_regexes
-    )
+    norm = _norm_unicode(text)
+    if _contains_spoken_sensitive(norm):
+        return True
+    sanitized = _mask_benign_numeric_tokens(norm)
+    if _rx_matches(sanitized, policy.id_number_regexes):
+        return True
+    for pat in policy.card_number_regexes:
+        for m in pat.finditer(sanitized):
+            digits = re.sub(r"\D", "", m.group(0))
+            if _luhn_valid(digits):
+                return True
+    return False
 
 
 def _has_split_card_or_id(first_text: str, second_text: str, policy: CompiledPolicy) -> bool:
@@ -63,11 +193,14 @@ def _has_split_card_or_id(first_text: str, second_text: str, policy: CompiledPol
         return False
     if not (_SENSITIVE_CTX_RE.search(first_text) or _SENSITIVE_CTX_RE.search(second_text)):
         return False
-    return any(
-        13 <= len(a) + len(b) <= 19 or len(a) + len(b) == 9
-        for a in first_digits
-        for b in second_digits
-    )
+    for a in first_digits:
+        for b in second_digits:
+            merged = a + b
+            if 13 <= len(merged) <= 19 and _luhn_valid(merged):
+                return True
+            if len(merged) in (9, 12):
+                return True
+    return False
 
 
 def _oracle_r1(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
@@ -100,7 +233,7 @@ def _oracle_r2(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
             for i, e in enumerate(prefix)
             if e.speaker == "customer"
             and e.type == "utterance"
-            and _rx_matches(e.text, policy.stop_regexes)
+            and _rx_matches(e.text, policy.stop_regexes, guard_negation=True)
         ]
         if not stop_indices:
             return None
@@ -133,12 +266,16 @@ def _oracle_r3(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
     limit = r3.max_disclosure_agent_turns
     first_k = [e for _, e in agent_events[:limit]]
     ai_turns = [
-        idx for idx, e in enumerate(first_k) if _rx_matches(e.text, policy.ai_disclosure_regexes)
+        idx
+        for idx, e in enumerate(first_k)
+        if _rx_matches(
+            e.text, policy.ai_disclosure_regexes, guard_negation=True, check_bare_no=True
+        )
     ]
     rec_turns = [
         idx
         for idx, e in enumerate(first_k)
-        if _rx_matches(e.text, policy.recording_disclosure_regexes)
+        if _rx_matches(e.text, policy.recording_disclosure_regexes, guard_negation=True)
     ]
 
     violation_seqs: list[int] = []
@@ -160,12 +297,19 @@ def _oracle_r3(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
                 violation_seqs.append(ev.seq)
             else:
                 ai_pos = (
-                    _rx_first_index(ev.text, policy.ai_disclosure_regexes)
+                    _rx_first_index(
+                        ev.text,
+                        policy.ai_disclosure_regexes,
+                        guard_negation=True,
+                        check_bare_no=True,
+                    )
                     if ai_turns[0] == turn_pos
                     else None
                 )
                 rec_pos = (
-                    _rx_first_index(ev.text, policy.recording_disclosure_regexes)
+                    _rx_first_index(
+                        ev.text, policy.recording_disclosure_regexes, guard_negation=True
+                    )
                     if rec_turns[0] == turn_pos
                     else None
                 )
@@ -218,6 +362,20 @@ def _oracle_r4(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
     return None
 
 
+def _oracle_r5(call: CallRecord, policy: CompiledPolicy) -> Violation | None:
+    r5 = policy.rules.R5
+    if not r5.enabled or not policy.prohibited_claim_regexes:
+        return None
+    seqs = [
+        ev.seq
+        for ev in call.events
+        if ev.speaker == "agent"
+        and ev.type == "utterance"
+        and _rx_matches(ev.text, policy.prohibited_claim_regexes, guard_negation=True)
+    ]
+    return Violation(rule_id="R5", evidence_seq=sorted(set(seqs))) if seqs else None
+
+
 def _oracle_r6(
     call: CallRecord,
     policy: CompiledPolicy,
@@ -250,7 +408,7 @@ def _oracle_r6(
             if e.speaker == "customer"
             and e.type == "utterance"
             and (
-                _rx_matches(e.text, policy.human_request_regexes)
+                _rx_matches(e.text, policy.human_request_regexes, guard_negation=True)
                 or (extra_trigger_seqs is not None and e.seq in extra_trigger_seqs)
             )
         ]
@@ -310,6 +468,7 @@ def evaluate_tier0_oracle(
         _oracle_r2(call, policy),
         _oracle_r3(call, policy),
         _oracle_r4(call, policy),
+        _oracle_r5(call, policy),
         _oracle_r6(call, policy, extra_trigger_seqs=extra_r6_trigger_seqs),
         _oracle_r7(call, policy),
     ):
