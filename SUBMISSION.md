@@ -42,7 +42,7 @@ Stratified `PASS` sampling (`n=400`) gives 95% UB via Rule of Three (`3/n`, `k=0
 
 Windows native (`Windows-10-10.0.26200-SP0`, Python `3.11.18`, 16 CPUs, `15.71 GB` RAM), `eval` (5% violations, 1% malformed, 15% ASR noise):
 
-- **100k × 3** (`7a401a30...`): median `331.3` calls/s (`[306.4,346.0]`); Tier 0 `p50/p95/p99` `1.3887/3.4653/5.4107ms`; Tier 1 `0.8037/2.1233/3.5398ms`.
+- **100k × 3** (`7a401a30...`): median `331.3` calls/s (`[306.4,346.0]`); Tier 0 `p50/p95/p99` `1.3887/3.4653/5.4107ms`; Tier 1 `0.8037/2.1233/3.5398ms`. An earlier session on the same laptop and Tier 0 code measured 603.68 calls/s, so expect ~2x load variance.
 - **100k Clopper-Pearson 95%**: `1.0` P/R on `R1`–`R4`, `R7` vs generator truth (`≥0.9912` LB); `R5` (`414`) P `0.9904` `[0.9757,0.9974]`/R `1.0` `[0.9911,1.0]` (`4` FPs/100k); `R6` (`787`) P `0.9764` `[0.9634,0.9857]`/R `1.0` `[0.9953,1.0]` (`19` FPs/100k).
 - **Sampler**: 0 residual violations (`n=400` `PASS`), 95% UB `0.0075`.
 - **30 unseen phrases** (`8` pos each, `R5`/`R6`, small `n`): `R5` `0.889/1.000`; `R6` `1.000/1.000` (P/R).
