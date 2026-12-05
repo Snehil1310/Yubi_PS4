@@ -11,6 +11,7 @@ from src.generator import GeneratedCall, generate_dataset, write_jsonl
 from src.pipeline import iter_jsonl, run_pipeline
 from src.policies.loader import DEFAULT_POLICY_PATH, PolicyLoader
 from src.report import ALL_RULES, write_report_html
+from src.sampler import audit_pass_sample, bootstrap_precision_recall_ci
 from src.schema import VerdictRecord
 from src.store import VerdictStore
 
@@ -45,6 +46,53 @@ def compute_per_rule_confusion_matrix(
     return matrix
 
 
+def compute_per_rule_pr_with_ci(
+    generated_calls: list[GeneratedCall],
+    verdicts_by_id: dict[str, VerdictRecord],
+    rules: tuple[str, ...] = ALL_RULES,
+    n_boot: int = 1000,
+    seed: int = 42,
+) -> dict[str, dict[str, object]]:
+    """Compute precision/recall with 95% bootstrap CI per rule on verifiable held-out calls."""
+    y_true_by_rule: dict[str, list[int]] = {r: [] for r in rules}
+    y_pred_by_rule: dict[str, list[int]] = {r: [] for r in rules}
+
+    for gen in generated_calls:
+        if gen.expected_verdict == "UNVERIFIABLE" or not isinstance(gen.record, dict):
+            continue
+        call_id = str(gen.record["call_id"])
+        verdict = verdicts_by_id.get(call_id)
+        if verdict is None or verdict.verdict == "UNVERIFIABLE":
+            continue
+        exp_set = set(gen.expected_violations)
+        pred_set = {v.rule_id for v in verdict.violations}
+        for r in rules:
+            y_true_by_rule[r].append(1 if r in exp_set else 0)
+            y_pred_by_rule[r].append(1 if r in pred_set else 0)
+
+    return {
+        r: bootstrap_precision_recall_ci(
+            y_true_by_rule[r],
+            y_pred_by_rule[r],
+            n_boot=n_boot,
+            seed=seed + idx,
+        )
+        for idx, r in enumerate(rules)
+    }
+
+
+def _build_strata_map(generated_calls: list[GeneratedCall]) -> dict[str, str]:
+    strata: dict[str, str] = {}
+    for gen in generated_calls:
+        if isinstance(gen.record, dict):
+            cid = str(gen.record["call_id"])
+            n_ev = len(gen.record.get("events", []))
+            dnc = bool(gen.record.get("customer_on_dnc", False))
+            bucket = "short" if n_ev <= 4 else ("medium" if n_ev <= 8 else "long")
+            strata[cid] = f"dnc={dnc}:{bucket}"
+    return strata
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     loader = PolicyLoader(args.policy)
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -61,6 +109,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
                 split="eval",
                 violation_rate=args.violation_rate,
                 malformed_rate=args.malformed_rate,
+                asr_noise_rate=args.asr_noise_rate,
             )
             write_jsonl(calls, jsonl_path)
             for c in calls:
@@ -85,7 +134,29 @@ def _cmd_run(args: argparse.Namespace) -> int:
             for v in all_verdicts:
                 for viol in v.violations:
                     detected_rules[viol.rule_id] += 1
-            write_report_html(args.report, store=store, metrics=metrics)
+
+            risk_bound_info: dict[str, object] | None = None
+            if not args.input:
+                gt_by_id = {
+                    str(c.record["call_id"]): c.expected_violations
+                    for c in calls
+                    if isinstance(c.record, dict)
+                }
+                sample_res = audit_pass_sample(
+                    verdicts=all_verdicts,
+                    ground_truth_violations_by_id=gt_by_id,
+                    strata_by_id=_build_strata_map(calls),
+                    sample_size=args.sample_size,
+                    seed=args.seed,
+                )
+                risk_bound_info = sample_res.to_dict()
+
+            write_report_html(
+                args.report,
+                store=store,
+                metrics=metrics,
+                risk_bound_info=risk_bound_info,
+            )
 
         summary: dict[str, object] = {
             "total_calls": metrics.total_calls,
@@ -98,6 +169,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
             "report_path": str(args.report),
         }
         if not args.input:
+            summary["asr_noise_rate"] = args.asr_noise_rate
             summary["per_rule_injected_vs_detected"] = {
                 rule: {
                     "injected": injected_rules.get(rule, 0),
@@ -108,10 +180,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
             summary["per_rule_confusion_matrix"] = compute_per_rule_confusion_matrix(
                 calls, verdicts_by_id
             )
+            summary["per_rule_pr_bootstrap_ci95"] = compute_per_rule_pr_with_ci(
+                calls, verdicts_by_id, n_boot=1000, seed=args.seed
+            )
             summary["malformed_injected_vs_unverifiable"] = {
                 "injected": injected_malformed,
                 "detected_unverifiable": metrics.unverifiable_count,
             }
+            summary["stratified_sampler"] = risk_bound_info
         print(json.dumps(summary, indent=2))
     return 0
 
@@ -134,6 +210,18 @@ def build_parser() -> argparse.ArgumentParser:
         type=float,
         default=0.01,
         help="Fraction of synthetic calls that are malformed/empty/out-of-order (default 0.01)",
+    )
+    run_p.add_argument(
+        "--asr-noise-rate",
+        type=float,
+        default=0.15,
+        help="Probability of applying ASR word-drop/swap noise per eligible utterance (default 0.15)",
+    )
+    run_p.add_argument(
+        "--sample-size",
+        type=int,
+        default=400,
+        help="Stratified audit sample size from PASS calls (default 400)",
     )
     run_p.add_argument("--input", type=str, default=None, help="Optional input JSONL path")
     run_p.add_argument("--db", type=str, default=None, help="Optional SQLite DB output path")

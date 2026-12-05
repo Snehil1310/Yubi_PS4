@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from src.monitors.tier0 import evaluate_tier0
+from src.monitors.tier1 import get_default_tier1
+from src.monitors.tier2 import LLMJudge
 from src.policies.loader import CompiledPolicy, PolicyLoader
 from src.schema import CallRecord, VerdictRecord, Violation, normalize_call
 from src.store import VerdictStore
@@ -32,6 +34,7 @@ def audit_single_call(
     policy: CompiledPolicy,
     tier1_hook: Tier1Hook | None = None,
     line_number: int | None = None,
+    tier2_judge: LLMJudge | None = None,
 ) -> tuple[CallRecord | None, VerdictRecord, str | None, float, float]:
     """Normalize and evaluate a single raw call input."""
     call, call_id, reason = normalize_call(raw, line_number=line_number)
@@ -56,7 +59,12 @@ def audit_single_call(
     t0_violations = evaluate_tier0(call, policy, extra_r6_trigger_seqs=extra_r6_seqs)
     t0_ms = (time.perf_counter() - t0_start) * 1000.0
 
-    merged = sorted(t0_violations + t1_violations, key=lambda v: (v.rule_id, v.evidence_seq))
+    t2_violations = tier2_judge.judge_call(call, policy) if tier2_judge is not None else []
+
+    merged = sorted(
+        t0_violations + t1_violations + t2_violations,
+        key=lambda v: (v.rule_id, v.evidence_seq),
+    )
     verdict_status = "VIOLATION" if merged else "PASS"
     verdict = VerdictRecord(
         call_id=call.call_id,
@@ -75,11 +83,18 @@ async def run_pipeline(
     queue_maxsize: int = 2048,
     db_batch_size: int = 500,
     tier1_hook: Tier1Hook | None = None,
+    enable_tier1: bool = True,
+    tier2_judge: LLMJudge | None = None,
 ) -> PipelineMetrics:
     """Async queue -> normalize -> Tier 0 -> Tier 1 -> batched SQLite verdict store."""
     start_t = time.perf_counter()
     # Snapshot policy once per batch so concurrent workers and mid-batch reloads never split versions.
     policy_snapshot = policy_loader.get_policy()
+    active_tier1: Tier1Hook | None = (
+        tier1_hook
+        if tier1_hook is not None
+        else (get_default_tier1().evaluate_call if enable_tier1 else None)
+    )
 
     in_queue: asyncio.Queue[tuple[int, str | dict[str, Any]] | None] = asyncio.Queue(
         maxsize=queue_maxsize
@@ -109,7 +124,11 @@ async def run_pipeline(
                     return
                 line_no, raw = queued
                 res = audit_single_call(
-                    raw, policy_snapshot, tier1_hook=tier1_hook, line_number=line_no
+                    raw,
+                    policy_snapshot,
+                    tier1_hook=active_tier1,
+                    line_number=line_no,
+                    tier2_judge=tier2_judge,
                 )
                 await out_queue.put(res)
             finally:

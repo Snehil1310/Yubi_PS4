@@ -6,6 +6,8 @@ import pytest
 
 from src.generator import _TEMPLATES, generate_dataset
 from src.monitors.tier0 import evaluate_tier0
+from src.monitors.tier1 import get_default_tier1
+from src.pipeline import audit_single_call
 from src.policies.loader import PolicyLoader
 from src.schema import CallEvent, CallRecord, normalize_call
 
@@ -238,9 +240,10 @@ def test_disjoint_generator_templates_and_labeled_scenarios() -> None:
         eval_set = set(_TEMPLATES["eval"][key])
         assert train_set.isdisjoint(eval_set), f"Overlap found in template pool '{key}'"
 
+    tier1 = get_default_tier1()
     for split in ("train", "eval"):
         calls = generate_dataset(
-            count=200,
+            count=250,
             seed=123,
             split=split,  # type: ignore[arg-type]
             violation_rate=0.60,
@@ -249,14 +252,24 @@ def test_disjoint_generator_templates_and_labeled_scenarios() -> None:
         for gen in calls:
             norm, _, reason = normalize_call(gen.record)
             assert norm is not None, f"Generator emitted invalid call: {reason}"
+            if gen.scenario in ("R5_prohibited_claim", "R6_distress_missed_handoff"):
+                continue
             viols = evaluate_tier0(norm, POLICY)
             got = sorted(v.rule_id for v in viols)
             assert got == gen.expected_violations, (
                 f"Mismatch on {gen.scenario} ({split}): got {got}, expected {gen.expected_violations}"
             )
+            # Also confirm Tier 1 introduces zero false positives on Tier-0-only scenarios
+            _, full_verdict, _, _, _ = audit_single_call(
+                gen.record, POLICY, tier1_hook=tier1.evaluate_call
+            )
+            assert sorted(v.rule_id for v in full_verdict.violations) == gen.expected_violations, (
+                f"Tier 1 FP/FN on {gen.scenario} ({split}): {full_verdict.violations}"
+            )
 
 
 def test_clean_only_dataset_gives_100_percent_pass() -> None:
+    tier1 = get_default_tier1()
     calls = generate_dataset(
         count=300,
         seed=777,
@@ -265,6 +278,7 @@ def test_clean_only_dataset_gives_100_percent_pass() -> None:
         malformed_rate=0.0,
     )
     for gen in calls:
-        norm, _, reason = normalize_call(gen.record)
-        assert norm is not None, f"Clean generator emitted invalid call: {reason}"
-        assert evaluate_tier0(norm, POLICY) == []
+        _, verdict, _, _, _ = audit_single_call(
+            gen.record, POLICY, tier1_hook=tier1.evaluate_call
+        )
+        assert verdict.verdict == "PASS", f"Clean call failed ({gen.scenario}): {verdict}"

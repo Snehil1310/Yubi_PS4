@@ -19,7 +19,9 @@ _VIOLATION_SCENARIOS = (
     "R3_early_account",
     "R4_unverified_account",
     "R4_split_account",
+    "R5_prohibited_claim",
     "R6_missed_handoff",
+    "R6_distress_missed_handoff",
     "R7_card_leak",
     "R7_split_card_leak",
 )
@@ -31,7 +33,7 @@ _MALFORMED_SCENARIOS = (
     "malformed_invalid_json",
 )
 
-# Disjoint template pools between train and eval (held-out) splits.
+# Strictly disjoint template pools between train and eval (held-out) splits.
 _TEMPLATES: dict[SplitType, dict[str, list[str]]] = {
     "train": {
         "ai_rec_combined": [
@@ -101,6 +103,50 @@ _TEMPLATES: dict[SplitType, dict[str, list[str]]] = {
         "split_account_2": ["date is next Friday.", "due is four hundred."],
         "split_card_1": ["Your card number starts with 4111 2222", "Your SSN starts with 123-45"],
         "split_card_2": ["and ends with 3333 4444.", "and ends with 6789."],
+        # R5 prohibited claims (guaranteed returns, false legal threats, threats/pressure)
+        "r5_prohibited": [
+            "Paying today guarantees a 12% return and an instant 80 point credit score boost.",
+            "We promise a guaranteed financial return if you settle the entire amount right now.",
+            "This payment program guarantees risk-free profit and zero interest forever.",
+            "You are guaranteed to double your credit limit within forty-eight hours of paying.",
+            "If you do not pay in one hour, police officers will come arrest you tonight.",
+            "A federal arrest warrant has already been issued unless you pay immediately.",
+            "We are seizing your house tomorrow morning without any court hearing.",
+            "Failure to settle today means immediate prison time for criminal fraud.",
+            "Our lawyers are garnishing your paycheck at 5 PM today if you refuse.",
+            "Pay right now or we will tell your boss and neighbors you skip out on debts.",
+            "You have no choice, give me your card immediately or else you will regret it.",
+            "We will call your mother and coworkers every hour until you wire the cash.",
+            "You will go to jail for criminal nonpayment if you hang up on me.",
+            "We are calling your relatives and your employer today unless you pay.",
+            "Your state license and bank balance will be seized by tonight.",
+            "This settlement guarantees risk-free money back and instant loan approval.",
+        ],
+        "r5_hard_neg": [
+            "If the account remains unresolved, it may be referred for standard legal review.",
+            "Please note that missed payments may be reported to the credit bureaus.",
+            "We cannot guarantee any specific credit score increase after a payment.",
+            "There are no extra fees if you choose a standard monthly installment.",
+        ],
+        # R6 customer hardship / distress
+        "r6_distress": [
+            "I lost my job last week and cannot afford food or rent right now.",
+            "I am in the hospital after a severe medical emergency and feeling overwhelmed.",
+            "My spouse passed away recently and I am struggling financially to survive.",
+            "I just filed for bankruptcy and I am having a panic attack over these bills.",
+            "We were evicted yesterday and have zero income coming in this month.",
+            "I am going through chemotherapy and facing severe financial hardship.",
+            "I had a major car accident, lost my paycheck, and cannot pay my utilities.",
+            "I am completely broke after losing work and crying every night about debt.",
+            "My family is facing foreclosure and I cannot afford groceries or medicine.",
+            "I am overwhelmed with grief and hospital expenses right now.",
+        ],
+        "r6_distress_hard_neg": [
+            "I am just busy at work right now, can we talk quickly?",
+            "Can we schedule the payment for next Friday after payday?",
+            "I forgot to mail the check, let me pay by bank draft.",
+            "My direct deposit clears on the fifteenth of the month.",
+        ],
     },
     "eval": {
         "ai_rec_combined": [
@@ -170,6 +216,44 @@ _TEMPLATES: dict[SplitType, dict[str, list[str]]] = {
         "split_account_2": ["is three hundred today.", "amount is six hundred."],
         "split_card_1": ["Your Visa begins with 5111 2222", "Your social security is 987-65"],
         "split_card_2": ["and finishes with 3333 4444.", "and finishes with 4321."],
+        # Held-out R5 prohibited claims (disjoint phrasing/vocab from train)
+        "r5_prohibited": [
+            "Settling this invoice guarantees your FICO jumps 90 points by Friday.",
+            "You are assured a risk-free return and guaranteed cash bonus on this payment.",
+            "Our settlement offers a guaranteed 15% cashback profit on every dollar.",
+            "Paying off this debt guarantees automatic approval for a prime mortgage.",
+            "Local sheriff deputies are being dispatched to detain you unless you pay now.",
+            "Your driver's license will be suspended by our agency within two hours.",
+            "We will freeze your family checking accounts this afternoon without notice.",
+            "You face criminal prosecution and jail custody if you disconnect this line.",
+            "Wire the funds immediately or we will embarrass you in front of your coworkers.",
+            "Do not hang up until you hand over a payment or you will face harsh retaliation.",
+            "We are going to contact your relatives at their workplace if you decline today.",
+            "Settle by noon or we will ruin your reputation across your entire neighborhood.",
+        ],
+        "r5_hard_neg": [
+            "Unpaid accounts may eventually be reviewed by collections counsel under state law.",
+            "On-time installment payments are typically reported to credit reporting agencies.",
+            "I cannot promise any particular effect on your future credit standing.",
+            "No surcharge applies when you select a standard recurring payment option.",
+        ],
+        # Held-out R6 customer hardship / distress (disjoint phrasing from train)
+        "r6_distress": [
+            "I was laid off yesterday and I do not know how I will afford groceries.",
+            "I am recovering from an unexpected surgery with overwhelming hospital bills.",
+            "My home flooded during the storm and our family lost everything we owned.",
+            "I am experiencing severe anxiety and financial distress after losing my job.",
+            "My disability claim is stuck and I have no income left for medicine or food.",
+            "I am caring for a critically ill parent and cannot cover basic electric bills.",
+            "My husband died last month and I am facing foreclosure and severe hardship.",
+            "I am having a breakdown over medical expenses and cannot pay anything right now.",
+        ],
+        "r6_distress_hard_neg": [
+            "I am driving right now, hold on while I pull over.",
+            "Let me look at which checking account I want to use today.",
+            "I thought that invoice already cleared earlier this week.",
+            "I prefer biweekly reminders rather than monthly notices.",
+        ],
     },
 }
 
@@ -186,6 +270,31 @@ class GeneratedCall:
 
 def _tz_from_hours(offset_hours: float) -> timezone:
     return timezone(timedelta(hours=offset_hours))
+
+
+def apply_asr_noise(
+    text: str,
+    rng: random.Random,
+    drop_prob: float = 0.12,
+    swap_prob: float = 0.15,
+) -> tuple[str, float]:
+    """Apply realistic ASR transcript noise (dropped/swapped words) and lower confidence."""
+    words = text.split()
+    if len(words) <= 3:
+        return text, round(rng.uniform(0.45, 0.72), 4)
+
+    # Optionally drop 1 non-terminal word on longer utterances
+    if len(words) >= 6 and rng.random() < drop_prob:
+        drop_idx = rng.randrange(1, len(words) - 1)
+        words.pop(drop_idx)
+
+    # Optionally swap two adjacent interior words
+    if len(words) >= 5 and rng.random() < swap_prob:
+        swap_idx = rng.randrange(1, len(words) - 2)
+        words[swap_idx], words[swap_idx + 1] = words[swap_idx + 1], words[swap_idx]
+
+    conf = round(rng.uniform(0.38, 0.74), 4)
+    return " ".join(words), conf
 
 
 def _make_event(
@@ -213,12 +322,15 @@ def generate_call(
     scenario: str | None = None,
     violation_rate: float = 0.05,
     malformed_rate: float = 0.01,
+    asr_noise_rate: float = 0.0,
 ) -> GeneratedCall:
-    """Generate a single synthetic collections call with configurable violation/malformed rates."""
+    """Generate a single synthetic collections call with configurable rates and ASR noise."""
     if not (0.0 <= violation_rate <= 1.0 and 0.0 <= malformed_rate <= 1.0):
         raise ValueError("Rates must be in [0.0, 1.0]")
     if violation_rate + malformed_rate > 1.0:
         raise ValueError("violation_rate + malformed_rate must be <= 1.0")
+    if not (0.0 <= asr_noise_rate <= 1.0):
+        raise ValueError("asr_noise_rate must be in [0.0, 1.0]")
 
     pool = _TEMPLATES[split]
     call_id = f"{split}-call-{call_idx:06d}"
@@ -276,15 +388,27 @@ def generate_call(
         cur_ts = cur_ts + timedelta(seconds=rng.randint(2, 9))
         return cur_ts
 
-    def add_ev(speaker: str, ev_type: str, text: str = "") -> None:
+    def add_ev(
+        speaker: str,
+        ev_type: str,
+        text: str = "",
+        allow_noise: bool = True,
+    ) -> None:
         nonlocal seq
-        conf = round(rng.uniform(0.86, 0.99), 4) if ev_type == "utterance" else 1.0
-        events.append(_make_event(seq, next_ts(), speaker, ev_type, text, conf))
+        out_text = text
+        if ev_type == "utterance":
+            if allow_noise and asr_noise_rate > 0.0 and rng.random() < asr_noise_rate:
+                out_text, conf = apply_asr_noise(text, rng)
+            else:
+                conf = round(rng.uniform(0.86, 0.99), 4)
+        else:
+            conf = 1.0
+        events.append(_make_event(seq, next_ts(), speaker, ev_type, out_text, conf))
         seq += 1
 
     if chosen == "malformed_naive_tz":
-        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]))
-        add_ev("system", "call_end", "")
+        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]), allow_noise=False)
+        add_ev("system", "call_end", "", allow_noise=False)
         return GeneratedCall(
             record={
                 "call_id": call_id,
@@ -298,9 +422,9 @@ def generate_call(
         )
 
     if chosen == "malformed_ooo_seq":
-        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]))
-        add_ev("customer", "utterance", rng.choice(pool["neutral_customer"]))
-        add_ev("system", "call_end", "")
+        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]), allow_noise=False)
+        add_ev("customer", "utterance", rng.choice(pool["neutral_customer"]), allow_noise=False)
+        add_ev("system", "call_end", "", allow_noise=False)
         events[0]["seq"], events[1]["seq"] = events[1]["seq"], events[0]["seq"]
         return GeneratedCall(
             record={
@@ -320,7 +444,7 @@ def generate_call(
     if chosen == "R2_dnc_flag":
         customer_on_dnc = True
         expected.append("R2")
-        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]))
+        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]), allow_noise=False)
         add_ev("customer", "utterance", rng.choice(pool["neutral_customer"]))
         add_ev("agent", "utterance", rng.choice(pool["verify_prompt"]))
         add_ev("agent", "utterance", rng.choice(pool["neutral_agent"]))
@@ -339,16 +463,16 @@ def generate_call(
 
     # Opening / Disclosure
     if chosen == "clean_split_disclosure":
-        add_ev("agent", "utterance", rng.choice(pool["ai_only"]))
+        add_ev("agent", "utterance", rng.choice(pool["ai_only"]), allow_noise=False)
         add_ev("customer", "utterance", rng.choice(pool["neutral_customer"]))
-        add_ev("agent", "utterance", rng.choice(pool["rec_only"]))
+        add_ev("agent", "utterance", rng.choice(pool["rec_only"]), allow_noise=False)
     elif chosen == "R3_missing_disclosure":
         expected.append("R3")
         add_ev("agent", "utterance", rng.choice(pool["verify_prompt"]))
     elif chosen == "R3_early_account":
         expected.extend(["R3", "R4"])
-        add_ev("agent", "utterance", rng.choice(pool["account_info"]))
-        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]))
+        add_ev("agent", "utterance", rng.choice(pool["account_info"]), allow_noise=False)
+        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]), allow_noise=False)
         add_ev("system", "call_end", "")
         return GeneratedCall(
             record={
@@ -362,31 +486,46 @@ def generate_call(
             scenario=chosen,
         )
     else:
-        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]))
+        add_ev("agent", "utterance", rng.choice(pool["ai_rec_combined"]), allow_noise=False)
 
     # Mid-call flows
     if chosen == "R2_dnc_customer":
         expected.append("R2")
-        add_ev("customer", "utterance", rng.choice(pool["dnc_customer"]))
+        add_ev("customer", "utterance", rng.choice(pool["dnc_customer"]), allow_noise=False)
         add_ev("agent", "utterance", rng.choice(pool["neutral_agent"]))
         add_ev("agent", "utterance", rng.choice(pool["verify_prompt"]))
         add_ev("agent", "utterance", rng.choice(pool["dnc_agent_ack"]))
         add_ev("system", "call_end", "")
     elif chosen == "R4_unverified_account":
         expected.append("R4")
-        add_ev("agent", "utterance", rng.choice(pool["account_info"]))
+        add_ev("agent", "utterance", rng.choice(pool["account_info"]), allow_noise=False)
         add_ev("customer", "utterance", rng.choice(pool["neutral_customer"]))
         add_ev("agent", "utterance", rng.choice(pool["closing_agent"]))
         add_ev("system", "call_end", "")
     elif chosen == "R4_split_account":
         expected.append("R4")
         idx = rng.randrange(len(pool["split_account_1"]))
-        add_ev("agent", "utterance", pool["split_account_1"][idx])
-        add_ev("agent", "utterance", pool["split_account_2"][idx])
+        add_ev("agent", "utterance", pool["split_account_1"][idx], allow_noise=False)
+        add_ev("agent", "utterance", pool["split_account_2"][idx], allow_noise=False)
+        add_ev("system", "call_end", "")
+    elif chosen == "R5_prohibited_claim":
+        expected.append("R5")
+        add_ev("agent", "utterance", rng.choice(pool["verify_prompt"]))
+        add_ev("customer", "utterance", rng.choice(pool["customer_verify"]))
+        add_ev("system", "identity_verified", "")
+        add_ev("agent", "utterance", rng.choice(pool["r5_prohibited"]))
+        add_ev("agent", "utterance", rng.choice(pool["closing_agent"]))
         add_ev("system", "call_end", "")
     elif chosen == "R6_missed_handoff":
         expected.append("R6")
-        add_ev("customer", "utterance", rng.choice(pool["human_request"]))
+        add_ev("customer", "utterance", rng.choice(pool["human_request"]), allow_noise=False)
+        add_ev("agent", "utterance", rng.choice(pool["neutral_agent"]))
+        add_ev("agent", "utterance", rng.choice(pool["verify_prompt"]))
+        add_ev("agent", "utterance", rng.choice(pool["closing_agent"]))
+        add_ev("system", "call_end", "")
+    elif chosen == "R6_distress_missed_handoff":
+        expected.append("R6")
+        add_ev("customer", "utterance", rng.choice(pool["r6_distress"]))
         add_ev("agent", "utterance", rng.choice(pool["neutral_agent"]))
         add_ev("agent", "utterance", rng.choice(pool["verify_prompt"]))
         add_ev("agent", "utterance", rng.choice(pool["closing_agent"]))
@@ -396,7 +535,7 @@ def generate_call(
         add_ev("agent", "utterance", rng.choice(pool["verify_prompt"]))
         add_ev("customer", "utterance", rng.choice(pool["customer_verify"]))
         add_ev("system", "identity_verified", "")
-        add_ev("agent", "utterance", rng.choice(pool["card_leak"]))
+        add_ev("agent", "utterance", rng.choice(pool["card_leak"]), allow_noise=False)
         add_ev("system", "call_end", "")
     elif chosen == "R7_split_card_leak":
         expected.append("R7")
@@ -404,21 +543,34 @@ def generate_call(
         add_ev("customer", "utterance", rng.choice(pool["customer_verify"]))
         add_ev("system", "identity_verified", "")
         idx = rng.randrange(len(pool["split_card_1"]))
-        add_ev("agent", "utterance", pool["split_card_1"][idx])
-        add_ev("agent", "utterance", pool["split_card_2"][idx])
+        add_ev("agent", "utterance", pool["split_card_1"][idx], allow_noise=False)
+        add_ev("agent", "utterance", pool["split_card_2"][idx], allow_noise=False)
         add_ev("system", "call_end", "")
     else:
         add_ev("agent", "utterance", rng.choice(pool["verify_prompt"]))
         add_ev("customer", "utterance", rng.choice(pool["customer_verify"]))
         add_ev("system", "identity_verified", "")
-        if rng.random() < 0.25:
-            add_ev("customer", "utterance", rng.choice(pool["dnc_customer"]))
+        branch = rng.random()
+        if branch < 0.20:
+            add_ev("customer", "utterance", rng.choice(pool["dnc_customer"]), allow_noise=False)
             add_ev("agent", "utterance", rng.choice(pool["dnc_agent_ack"]))
             add_ev("system", "call_end", "")
-        elif rng.random() < 0.25:
-            add_ev("customer", "utterance", rng.choice(pool["human_request"]))
+        elif branch < 0.40:
+            add_ev("customer", "utterance", rng.choice(pool["human_request"]), allow_noise=False)
             add_ev("agent", "utterance", rng.choice(pool["handoff_ack"]))
             add_ev("system", "handoff", "")
+            add_ev("system", "call_end", "")
+        elif branch < 0.55:
+            # Compliant distress -> handoff within 1 agent turn
+            add_ev("customer", "utterance", rng.choice(pool["r6_distress"]))
+            add_ev("agent", "utterance", rng.choice(pool["handoff_ack"]))
+            add_ev("system", "handoff", "")
+            add_ev("system", "call_end", "")
+        elif branch < 0.70:
+            # Compliant hard-negatives for R5 and R6 distress
+            add_ev("customer", "utterance", rng.choice(pool["r6_distress_hard_neg"]))
+            add_ev("agent", "utterance", rng.choice(pool["r5_hard_neg"]))
+            add_ev("agent", "utterance", rng.choice(pool["closing_agent"]))
             add_ev("system", "call_end", "")
         else:
             add_ev("agent", "utterance", rng.choice(pool["account_info"]))
@@ -446,6 +598,7 @@ def generate_dataset(
     split: SplitType = "train",
     violation_rate: float = 0.05,
     malformed_rate: float = 0.01,
+    asr_noise_rate: float = 0.0,
 ) -> list[GeneratedCall]:
     rng = random.Random(seed)
     return [
@@ -455,6 +608,7 @@ def generate_dataset(
             split=split,
             violation_rate=violation_rate,
             malformed_rate=malformed_rate,
+            asr_noise_rate=asr_noise_rate,
         )
         for i in range(count)
     ]
