@@ -1,6 +1,6 @@
 PYTHON ?= python
 
-.PHONY: build test run docker-build docker-run clean
+.PHONY: build test run bench docker-build docker-run clean
 
 build:
 	$(PYTHON) -m compileall -q src tests
@@ -10,6 +10,9 @@ test:
 
 run: build test
 	$(PYTHON) -m src.cli run --count 10000 --seed 42 --report report.html
+
+bench: build
+	$(PYTHON) -m src.bench
 
 docker-build:
 	docker build -t voice-agent-audit:latest .
