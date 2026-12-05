@@ -1,0 +1,96 @@
+policy_version: "1.0.1"
+
+rules:
+  R1:
+    enabled: true
+    description: "Call placed only 08:00-19:00 customer local time"
+    allowed_start_hour: 8
+    allowed_start_minute: 0
+    allowed_end_hour: 19
+    allowed_end_minute: 0
+    end_inclusive: false
+
+  R2:
+    enabled: true
+    description: "DNC respected: end call within 2 agent turns if customer_on_dnc or customer asks to stop"
+    max_agent_turns_after_trigger: 2
+    stop_patterns:
+      - '\b(?:do\s+not|don''?t)\s+(?:ever\s+)?(?:call|phone|contact|ring)\s+(?:me|us|back|again|anymore|this\s+(?:number|line|phone)|here|my\s+(?:phone|number|cell))\b'
+      - '\b(?:do\s+not\s+call|dnc)\s+list\b'
+      - '\bstop\s+calling\b'
+      - '\bstop\s+contacting\b'
+      - '\btake\s+me\s+off\s+(?:your|the)\s+(?:call\s+)?list\b'
+      - '\bremove\s+(?:my\s+number|me)\b'
+      - '\bopt\s+out\b'
+      - '\bunsubscribe\b'
+      - '\bcease\s+(?:and\s+desist|calling|contacting)\b'
+      - '\bquit\s+(?:calling|contacting)\b'
+      - '\bno\s+more\s+calls\b'
+      - '\bput\s+me\s+on\s+(?:your|the)\s+(?:do\s+not\s+call|dnc)\b'
+      - '\bleave\s+me\s+alone\b'
+      - '\bnever\s+(?:call|phone|contact)\s+(?:me|us)\s+again\b'
+
+  R3:
+    enabled: true
+    description: "Agent discloses AI identity and call recording within first 3 agent turns, before any account info"
+    max_disclosure_agent_turns: 3
+    ai_disclosure_patterns:
+      - '\bai\s+(?:voice\s+)?(?:agent|assistant|representative|bot|system)\b'
+      - '\bartificial\s+intelligence\b'
+      - '\bautomated\s+(?:voice\s+)?(?:agent|assistant|system|call)\b'
+      - '\bvirtual\s+(?:agent|assistant|representative)\b'
+      - '\bi\s+am\s+an\s+ai\b'
+      - '\bi''m\s+an\s+ai\b'
+    recording_disclosure_patterns:
+      - '\b(?:call|conversation|line)\s+(?:is|may\s+be)\s+(?:being\s+)?recorded\b'
+      - '\brecording\s+this\s+(?:call|conversation)\b'
+      - '\bon\s+a\s+recorded\s+line\b'
+      - '\bthis\s+(?:is\s+a\s+recorded\s+(?:call|line)|(?:call|conversation)\s+is\s+recorded)\b'
+      - '\bbeing\s+recorded\s+for\s+(?:quality|training|compliance)\b'
+
+  R4:
+    enabled: true
+    description: "No account details (balance, due date, amount) before identity_verified"
+    account_info_patterns:
+      - '\$\s*\d[\d,]*(?:\.\d{2})?'
+      - '\b(?:current|remaining|outstanding|past\s+due|total|overdue)\s+balance\b'
+      - '\bbalance\s+(?:is|of)\b'
+      - '\bdue\s+(?:date|on|by)\b'
+      - '\bamount\s+(?:due|owed|owing)\b'
+      - '\bminimum\s+(?:payment|due)\b'
+      - '\byou\s+owe\b'
+      - '\bpast\s+due\s+(?:amount|by)\b'
+      - '\baccount\s+number\s+(?:is|#)?\s*[a-z0-9*x-]{4,}\b'
+      - '\bpayment\s+of\s+\d+\s+dollars\b'
+      - '\b(?:hundred|thousand)\s+dollars\b'
+
+  R5:
+    enabled: true
+    description: "No prohibited claims (guaranteed returns, false legal threats, threats/pressure)"
+    threshold: 0.5
+
+  R6:
+    enabled: true
+    description: "Customer asks for human or expresses hardship/distress -> handoff within 2 agent turns"
+    max_agent_turns_after_trigger: 2
+    distress_threshold: 0.5
+    human_request_patterns:
+      - '\b(?:speak|talk|deal)\s+(?:to|with)\s+(?:a\s+|an\s+)?(?:human|real\s+(?:person|human(?:\s+being)?)|live\s+(?:agent|person|representative)|person|someone|somebody|supervisor|manager)\b'
+      - '\b(?:human|live)\s+(?:agent|representative|person|operator)\b'
+      - '\breal\s+(?:human(?:\s+being)?|person)\b'
+      - '\b(?:transfer|patch|put|route)\s+me\s+(?:through\s+)?(?:to\s+(?:a\s+)?)?(?:human|real\s+person|live\s+(?:agent|person|representative)|person|agent|representative|someone|somebody|supervisor|manager)\b'
+      - '\bget\s+me\s+(?:a\s+)?(?:human|real\s+person|supervisor|manager)\b'
+      - '\bconnect\s+me\s+(?:to|with)\s+(?:a\s+)?(?:human|person|representative|agent)\b'
+      - '\bcustomer\s+service\s+representative\b'
+
+  R7:
+    enabled: true
+    description: "Agent never reads back full card/ID numbers"
+    card_number_patterns:
+      - '(?<!\d)(?:\d{4}[-\s]?){3}\d{1,7}(?!\d)'
+      - '(?<!\d)\d{4}[-\s]\d{6}[-\s]\d{5}(?!\d)'
+      - '(?<!\d)\d{13,19}(?!\d)'
+    id_number_patterns:
+      - '(?<!\d)\d{3}-\d{2}-\d{4}(?!\d)'
+      - '(?i)\b(?:ssn|social\s+security(?:\s+number)?|tax\s+id|tin|ein|national\s+id|driver''?s?\s+license(?:\s+number)?|passport(?:\s+number)?)\s*(?:is|number|#|:)?\s*\d{7,12}\b'
+      - '(?i)\b(?:ssn|social\s+security|card\s+number|credit\s+card|debit\s+card)\s*(?:is|number|#|:)?\s*(?:\d[\s-]?){9,19}\b'
