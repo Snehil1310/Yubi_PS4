@@ -16,16 +16,16 @@ An analyst feeds JSONL transcripts, runs `make run` or Docker (`--network none`)
 
 ## 3. User Interface Design
 
-Static `report.html` shows policy version, totals, hash, 95% risk bound, per-rule rates, and 25 evidence rows.
+Static `report.html` displays policy version, totals, hash, 95% risk bound, per-rule rates, and 25 evidence rows.
 
 ## 4. System Architecture & Technical Approach
 
 Records flow via `asyncio.Queue` (`maxsize=2048`, 4 workers):
-- **Tier 1 (`tier1.py`)**: Offline `scikit-learn` TF-IDF (`word` 1–3, `char_wb` 3–5) + `LogisticRegression` on `train` templates (`R5`: 246 rows, 4,384 features; `R6`: 150 rows, 2,536 features), compiled to an exact linear scorer (`max_diff` `7.77e-16`).
-- **Tier 0 (`tier0.py`)**: Past-time temporal properties—e.g., `R4`: `always(account_info -> earlier identity_verified)`—via `O(n)` monitors.
-- **Tier 2 & Store**: Disabled `MockLLMJudge`, then SQLite WAL (`VerdictStore`, idempotent on `(call_id, seq)`).
+- **Tier 1 (`tier1.py`)**: `scikit-learn` TF-IDF (`word` 1–3, `char_wb` 3–5) + `LogisticRegression` on `train` (`R5`: 246 rows, 4,384 features; `R6`: 150 rows, 2,536 features), compiled to exact linear scorer (`max_diff` `7.77e-16`).
+- **Tier 0 (`tier0.py`)**: Past-time temporal properties—`R4`: `always(account_info -> earlier identity_verified)`—via `O(n)` monitors.
+- **Tier 2 & Store**: Disabled `MockLLMJudge`; SQLite WAL (`VerdictStore`, idempotent `(call_id, seq)`).
 
-Stratified sampling (`n=400`, `PASS` calls) yields the 95% bound via Rule of Three (`3/n` at `k=0`; Clopper-Pearson `1-0.05^(1/n)`) and Clopper-Pearson (`k>0`).
+Stratified sampling (`n=400`, `PASS` calls) gives 95% upper bound via Rule of Three (`3/n`, `k=0`; Clopper-Pearson `1-0.05^(1/n)`) or Clopper-Pearson (`k>0`).
 
 ## 5. Invariants, Concurrency & Edge Conditions
 
@@ -43,10 +43,11 @@ Stratified sampling (`n=400`, `PASS` calls) yields the 95% bound via Rule of Thr
 Windows native (`Windows-10-10.0.26200-SP0`, Python `3.11.18`, 16 CPUs, `15.71 GB` RAM), synthetic `eval` (5% violations, 1% malformed, 15% ASR noise):
 
 - **100k × 3**: median `603.68` calls/s (`[566.07, 646.06]`); Tier 0 `p50/p95/p99` `0.8405/1.6398/2.263ms`; Tier 1 `0.4327/0.8949/1.3522ms`.
-- **100k Clopper-Pearson 95%**: `1.0` P/R on `R1`–`R4`, `R7` against generator truth on synthetic data; `R5` (`414`) P `0.6854`/R `1.0` (`190` FPs/100k); `R6` (`787`) P `0.8189`/R `1.0` (`174` FPs/100k).
-- **30 phrases outside generator templates** (`8` positives each for `R5` and `R6_distress`, small `n`): `R5` P `0.889`/R `1.000`; `R6` P `1.000`/R `1.000`.
+- **100k Clopper-Pearson 95%**: `1.0` P/R on `R1`–`R4`, `R7` against synthetic generator truth (`R1`–`R4`, `R7` recall ≥0.991–0.997 (95% LB)); `R5` (`414`) P `0.6854` `[0.6467, 0.7223]` / R `1.0` (`190` FPs/100k); `R6` (`787`) P `0.8189` `[0.7931, 0.8428]` / R `1.0` (`174` FPs/100k).
+- **Sampler**: 0 residual violations in `n=400` `PASS` calls, 95% upper bound `0.0075`.
+- **30 phrases outside generator templates** (`8` positives each, `R5`/`R6_distress`, small `n`): `R5` P `0.889`/R `1.000`; `R6` P `1.000`/R `1.000`.
 - **Burst (`100->1000->100/s`)**: `1,239` arrivals==verdicts, `0` blocked, max depth `464`, drain `0.7606s`, `p99=764.03ms`.
-- **Saturation (`1000->10000->1000/s`)**: spike exceeds throughput, queue reaches `2048` (`752` blocked, `0` dropped), drains in `4.935s` (`p99=5390.60ms`).
+- **Saturation (`1000->10000->1000/s`)**: spike exceeds throughput, queue hits `2048` (`752` blocked, `0` dropped), drains `4.935s` (`p99=5390.60ms`).
 
 ## 7. Trade-Off Analysis & Scalability Limits
 
