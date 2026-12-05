@@ -4,7 +4,7 @@
 - **Institution & Roll Identifier**: VIT Vellore | 23BBS0134
 - **GitHub Repository Link**: https://github.com/Snehil1310/Yubi_PS4
 - **Target Commit Hash**: `413d362a1e84e0d2b999f868662c9d20befde8f7`
-- *Code frozen at `413d362`; later commits change only `SUBMISSION.md`.*
+- *Code frozen at `413d362`; later commits change only `SUBMISSION.md` and `README.md`.*
 
 ## 1. Problem Definition
 
