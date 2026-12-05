@@ -17,11 +17,11 @@ Expected output (default run: 10,000 synthetic calls, `seed=42`, `5%` violations
 ```json
 {
   "total_calls": 10000,
-  "pass_count": 9371,
-  "violation_count": 527,
+  "pass_count": 9398,
+  "violation_count": 500,
   "unverifiable_count": 102,
   "policy_version": "1.0.3",
-  "batch_verdict_hash": "bfbba44ef6e1fea13b9217af574f0b9c7a009c726cf5e7e5cda06b46552fb8e3",
+  "batch_verdict_hash": "77b97a006c50e440aeee854061ad145b2c783c5d463ace56a8001f175c91b5a7",
   "report_path": "report.html"
 }
 ```
@@ -110,18 +110,28 @@ Edit `src/policies/policy.yaml` and bump `policy_version`. `PolicyLoader` checks
 
 `src/monitors/oracle.py` and `src/monitors/tier0.py` use **independent evaluation logic with shared patterns/helpers**: both read rule patterns and thresholds from `src/policies/policy.yaml` (`CompiledPolicy`), and share no code imports (`tier0.py` runs incremental single-pass state machines; `oracle.py` runs brute-force sequence slicing).
 
+## Measured Benchmarks (100k Eval x 3)
+
+Run via `python -m src.bench` on Windows native (`Windows-10-10.0.26200-SP0`, Python `3.11.18`, `16` logical CPUs, `15.71 GB` RAM), `policy_version: 1.0.3`:
+
+- **100k determinism & throughput**: identical `batch_verdict_hash` `7a401a30e3716bb8d4e15e5d96837b29f53e4ae868204d1ee3ca529972cf0aa5` across all 3 runs; median `331.3` calls/s (min `306.4`, max `346.0`, ~28.6M calls/day single-process); Tier 0 `p50/p95/p99` `1.3887 / 3.4653 / 5.4107 ms`; Tier 1 `0.8037 / 2.1233 / 3.5398 ms`.
+- **Per-rule P/R (Clopper-Pearson 95% CIs on 100k `eval`)**: `R1`–`R4`, `R7` at `1.0` precision and recall (`95% LB` `0.9912–0.9971`); `R5` (`414` positives) P `0.9904` `[0.9757, 0.9974]` / R `1.0` `[0.9911, 1.0]` (`4` FPs/100k); `R6` (`787` positives) P `0.9764` `[0.9634, 0.9857]` / R `1.0` `[0.9953, 1.0]` (`19` FPs/100k). At 1M calls/day (synthetic rates), `23` Tier 1 FPs/100k equals ~230 false flags/day.
+- **Stratified sampler**: `0` residual violations in `n=400` `PASS` calls (`95%` upper bound `0.0075`).
+- **Author-written lines (`n=10`)**: `0/7` benign false flags; `2/3` trouble lines caught (explicit human request via Tier 0 regex; implicit hardship `1/2` via Tier 1); small `n`.
+
 ## Burst Behavior (Measured)
 
 Tested with `queue_maxsize=2048` and `worker_count=4` on Windows native Python 3.11.18:
-- **Absorption (`100/s -> 1000/s -> 100/s`)**: The `1000/s` spike exceeds the sustained throughput (`~604 calls/s` median, measured `603.68 calls/s`), so the queue builds and then drains (`1,239` arrivals == `1,239` verdicts, `0` dropped, `0` blocked producer puts, `max_queue_depth_during_spike=464`, `0.7606s` drain after spike, `e2e p99=764.03ms`).
-- **Saturation/Backpressure (`1000/s -> 10000/s -> 1000/s`)**: `5,820` arrivals == `5,820` verdicts, `0` dropped, `752` blocked producer puts at the `2048` queue ceiling, `4.935s` drain after spike, `e2e p99=5390.60ms`.
+- **Absorption (`100/s -> 1000/s -> 100/s`)**: The `1000/s` spike exceeds the sustained throughput (`~331 calls/s` median, measured `331.3 calls/s`), so the queue builds and then drains (`1,241` arrivals == `1,241` verdicts, `0` dropped, `0` blocked producer puts, `max_queue_depth_during_spike=410`, `0.6672s` drain after spike, `e2e p99=675.31ms`).
+- **Saturation/Backpressure (`1000/s -> 10000/s -> 1000/s`)**: `5,164` arrivals == `5,164` verdicts, `0` dropped, `561` blocked producer puts at the `2048` queue ceiling (`max_queue_depth_during_spike=2046`), `5.7866s` drain after spike, `e2e p99=7280.00ms`.
 
 ## Known Limitations
 
 - Metrics are on synthetic data with injected prevalence ~5%, so real-world precision for R5/R6 would be lower.
 - The sampler bound (`0.0075` on `n=400`) covers `PASS` calls only and is measured against generator labels.
-- Tier 1 is a demonstrator trained on ~400 synthetic rows; Tier 0 carries the hard guarantees.
+- Tier 1 is a demonstrator trained on synthetic templates (`282` R5 / `234` R6-distress augmented rows); Tier 0 carries the hard guarantees.
 - Tier 1 false positives were observed in earlier error dumps (e.g., ASR word drops/swaps on benign turns).
+- Implicit hardship statements can be missed by Tier 1 (one author line scored `0.49` vs threshold `0.5`).
 - The 30 out-of-template phrases have only 8 positives each (small `n`).
 - Regex/negation heuristics can miss paraphrases.
 - R1 treats the `start_time` offset as customer-local time with no DST modeling.
